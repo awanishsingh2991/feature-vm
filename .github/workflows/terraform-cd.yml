@@ -1,0 +1,99 @@
+name: Terraform CD
+
+on:
+  push:
+    branches:
+      - main
+
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  terraform-cd:
+    name: Terraform CD
+    runs-on: ubuntu-latest
+
+    permissions:
+      contents: read
+      id-token: write
+
+    environment:
+      name: production
+
+    concurrency:
+      group: terraform-production
+      cancel-in-progress: false
+
+    defaults:
+      run:
+        working-directory: ./Prod/parent module
+
+    steps:
+      # ==========================================
+      # Checkout
+      # ==========================================
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      # ==========================================
+      # Setup Terraform
+      # ==========================================
+      - name: Setup Terraform
+        uses: hashicorp/setup-terraform@v3
+
+      # ==========================================
+      # Azure Login - OIDC
+      # ==========================================
+      - name: Azure Login
+        uses: azure/login@v2
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+
+      # ==========================================
+      # Terraform Init
+      # ==========================================
+      - name: Terraform Init
+        run: terraform init -input=false -lock-timeout=5m
+
+      # ==========================================
+      # Terraform Plan
+      # ==========================================
+      - name: Terraform Plan
+        run: terraform plan -input=false -lock-timeout=5m -out=tfplan
+
+      # ==========================================
+      # Display Plan
+      # ==========================================
+      - name: Display Terraform Plan
+        run: |
+          echo "=========================================="
+          echo "        TERRAFORM CD PLAN"
+          echo "=========================================="
+
+          terraform show -no-color tfplan
+
+      # ==========================================
+      # Terraform Apply
+      # ==========================================
+      - name: Terraform Apply
+        run: terraform apply -input=false -auto-approve tfplan
+
+      # ==========================================
+      # Upload Applied Plan
+      # ==========================================
+      - name: Upload Terraform CD Plan
+        if: always()
+        run: terraform show -no-color tfplan > tfplan.txt
+
+      - name: Upload CD Plan Artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: terraform-cd-plan
+          path: Prod/parent module/tfplan.txt
+          if-no-files-found: warn
+          retention-days: 3
